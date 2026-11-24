@@ -64,3 +64,12 @@ cd server && .venv/bin/python -m pytest
 ```bash
 npm --prefix web test
 ```
+
+## Vercel 배포
+
+GitHub `main`에 push하면 Vercel이 자동으로 배포합니다. 설정은 `vercel.json`에 있습니다.
+
+- 페이지: `web/`을 빌드한 `web/dist`를 Vercel이 그대로 서빙
+- API: `/api/*` 요청은 `api/index.py`(같은 FastAPI 앱)로 전달
+- Python 패키지: 루트 `requirements.txt`
+- IP 내용 수정: `server/content/ips.json` 수정 후 push
