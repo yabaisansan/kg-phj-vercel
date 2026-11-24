@@ -1,0 +1,906 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>스크롤 이동 프리뷰</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+<style>
+  :root {
+    --bg: #8fe4f7;
+    --ink: #10323a;
+    --panel: rgba(255, 255, 255, 0.94);
+    --line: rgba(0, 0, 0, 0.12);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: auto; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font-family: "Pretendard", -apple-system, "Apple SD Gothic Neo", system-ui, sans-serif; }
+  body.locked { overflow: hidden; }
+
+  .scroll-space { width: 1px; }
+  .stage { position: fixed; inset: 0; overflow: hidden; }
+  .stage svg { width: 100%; height: 100%; display: block; }
+  .hit { cursor: pointer; fill: transparent; }
+  body.locked .hit { cursor: default; }
+
+  /* HUD */
+  .hud { transition: opacity .35s; }
+  body.locked .hud { opacity: 0; pointer-events: none; }
+  .hud-top { position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-radius: 999px;
+    background: rgba(255,255,255,.85); font-size: 13px; letter-spacing: .1em; font-weight: 800;
+    pointer-events: none; white-space: nowrap; box-shadow: 0 4px 16px rgba(0,60,80,.12); }
+  .hud-top .dot { width: 8px; height: 8px; border-radius: 50%; background: #e2463f; }
+  .hud-top.away { opacity: 0; }   /* hidden while travelling between houses */
+  .hud-bottom { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 20px; padding: 8px 18px; border-radius: 999px;
+    background: rgba(255,255,255,.85); font-size: 12px; letter-spacing: .16em; font-weight: 800;
+    box-shadow: 0 4px 16px rgba(0,60,80,.12); }
+  .hint { display: flex; gap: 8px; align-items: center; opacity: .7; }
+  .hint .arr { display: inline-block; animation: nudge 1.6s ease-in-out infinite; }
+  @keyframes nudge { 50% { transform: translateY(3px); } }
+
+  /* IP info screen (after pushing through the doorway) */
+  .info { position: fixed; inset: 0; display: flex; align-items: center; padding: 48px max(24px, 6vw);
+    opacity: 0; pointer-events: none; color: #fff; overflow: auto; overscroll-behavior: contain;
+    /* art is nudged right by --shift; the strip it leaves on the left shows the IP colour (--bg),
+       which the wash below carries smoothly into the picture */
+    --shift: 100px;
+    background-color: var(--bg); background-image: var(--art); background-size: cover; background-repeat: no-repeat;
+    background-position: calc(var(--px, 50%) + var(--shift)) center; }
+  /* left-side wash in the IP colour keeps the copy readable over the art */
+  .info::before { content: ""; position: fixed; inset: 0; pointer-events: none;
+    /* solid over the uncovered strip, easing into the translucent wash, then clear */
+    background: linear-gradient(90deg, var(--bg) 0, var(--bg) calc(var(--shift) + 10px),
+      var(--scrim) var(--wash-solid, 22%), transparent var(--wash-end, 58%)); }
+  .info.live { pointer-events: auto; }
+  .info .wrap { position: relative; width: min(440px, 100%); word-break: keep-all; text-wrap: pretty; }
+  .info h2 { margin: 0 0 18px; line-height: 0; }
+  .info .logo { display: block; width: auto; height: auto;
+    max-width: min(calc(420px * var(--logo-scale, 1)), 100%); max-height: calc(140px * var(--logo-scale, 1)); }
+  .info .tagline { font-size: 18px; opacity: .9; margin: 0 0 20px; }
+  .info p.desc { font-size: 15px; line-height: 1.75; opacity: .92; margin: 0 0 24px; }
+  .info .tagline { font-weight: 700; line-height: 1.5; }
+  .info .links { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 0 0 28px; }
+  .info .link { display: block; background: rgba(255,255,255,.14); border-radius: 14px; padding: 14px;
+    color: inherit; text-decoration: none; transition: background .2s, transform .2s; }
+  .info a.link:hover { background: rgba(255,255,255,.26); transform: translateY(-2px); }
+  .info a.link:focus-visible { outline: 3px solid #ffd43b; outline-offset: 2px; }
+  .info .link .kicker { display: block; font-size: 11px; letter-spacing: .12em; opacity: .75; }
+  .info .link .title { display: block; margin-top: 6px; font-size: 15px; font-weight: 800; }
+  .info .link .soon { display: block; margin-top: 4px; font-size: 11px; opacity: .8; }
+  .info .link.off { opacity: .45; cursor: default; }
+  .info .exit { all: unset; cursor: pointer; background: #fff; color: #5a4535; padding: 11px 20px;
+    border-radius: 999px; font-size: 13px; font-weight: 800; }
+  .info .exit:focus-visible { outline: 3px solid #ffd43b; outline-offset: 3px; }
+  .info.light { color: #3b2a1c; }
+  .info.light .link { background: rgba(59,42,28,.07); }
+  .info.light a.link:hover { background: rgba(59,42,28,.14); }
+  .info.light .exit { background: #3b2a1c; color: #fff8d3; }
+  .info.light .exit:focus-visible { outline-color: #e2463f; }
+  /* narrow screens: the art sits behind the copy, so the wash covers the whole width */
+  @media (max-width: 760px) {
+    .info::before { background: linear-gradient(180deg, var(--scrim) 0%, var(--scrim) 70%, transparent 100%); }
+    .info .links { grid-template-columns: 1fr; }
+  }
+
+  /* Preview-only panels */
+  .panel { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    font-size: 12px; line-height: 1.5; box-shadow: 0 8px 30px rgba(0,40,60,.12); z-index: 4; }
+  body.locked .panel.debug, body.clean .panel { display: none; }
+  .panel h4 { margin: 0 0 8px; font-size: 12px; letter-spacing: .04em; }
+  .debug { left: 14px; top: 14px; width: 270px; padding: 12px; }
+  .debug .mini { width: 100%; display: block; border-radius: 6px; background: #8fe4f7; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; margin-top: 8px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+  .kv span:nth-child(odd) { opacity: .55; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }
+  .timing { right: 14px; top: 14px; width: 300px; padding: 12px 14px; max-height: calc(100vh - 28px); overflow: auto; }
+  .timing .slider { display: grid; grid-template-columns: 1fr 120px 44px; align-items: center; gap: 6px; margin: 5px 0; }
+  .timing .slider span:last-child { text-align: right; font-family: ui-monospace, Menlo, monospace; font-size: 11px; }
+  .timing input[type=range] { width: 100%; }
+  .timing .group { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); font-weight: 700; opacity: .6; font-size: 11px; letter-spacing: .06em; }
+  .timing .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  .btn { all: unset; cursor: pointer; padding: 7px 11px; border-radius: 999px; background: #10323a; color: #fff; font-weight: 700; font-size: 12px; }
+  .btn.ghost { background: transparent; color: #10323a; box-shadow: inset 0 0 0 1px rgba(16,50,58,.3); }
+  .btn:focus-visible { outline: 2px solid #e2463f; outline-offset: 2px; }
+  .timing .total { margin-top: 8px; font-family: ui-monospace, Menlo, monospace; font-size: 11px; opacity: .7; }
+  .toggle-btn { position: fixed; left: 14px; bottom: 14px; z-index: 5; }
+  body.locked .toggle-btn { display: none; }
+  @media (max-width: 900px) { .debug { display: none; } .timing { width: 250px; } }
+</style>
+</head>
+<body>
+  <div class="scroll-space" id="space"></div>
+
+  <div class="stage">
+    <svg id="stage" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+      <defs id="defs"></defs>
+      <g id="world"><g id="tiles"></g></g>
+    </svg>
+  </div>
+
+  <div class="hud hud-top" id="hudTop"><span class="dot"></span><span>클릭해서 들어가기</span></div>
+  <div class="hud hud-bottom">
+    <div class="hint"><span class="arr">↕</span> SCROLL</div>
+  </div>
+
+  <section class="info" id="info" aria-hidden="true">
+    <div class="wrap">
+      <div>
+        <h2 id="inTitle"></h2>
+        <p class="tagline" id="inTagline"></p>
+        <p class="desc" id="inDesc"></p>
+        <div class="links" id="inLinks"></div>
+        <button class="exit" id="exitBtn">← 밖으로 나가기 (Esc)</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Preview-only panels -->
+  <aside class="panel debug" id="debug">
+    <h4>카메라 미니맵</h4>
+    <svg class="mini" id="mini" viewBox="0 0 6452 1125"></svg>
+    <div class="kv" id="kv"></div>
+    <label class="row">멈추면 가까운 집에 정렬 <input type="checkbox" id="optSnap" checked /></label>
+  </aside>
+
+  <aside class="panel timing" id="timing">
+    <h4>타이밍 조절 (초)</h4>
+    <div id="sliders"></div>
+    <div class="total" id="total"></div>
+    <div class="btns">
+      <button class="btn" id="replay">집_A 재생</button>
+      <button class="btn ghost" id="copy">값 복사</button>
+      <button class="btn ghost" id="reset">기본값</button>
+    </div>
+  </aside>
+
+  <div class="toggle-btn"><button class="btn ghost" id="toggleClean" style="background:rgba(255,255,255,.85)">패널 숨기기</button></div>
+
+<script>
+(() => {
+  // =====================================================================
+  // World units = pixels of the first house-A art (3.webp, 2000 × 1125), kept
+  // so every measurement taken on it still holds. The taller canvas (6.webp)
+  // is that art at .975 scale offset by (23, 376), so each house's art spans
+  // y −385.6 … 1214.4 here. B and C are scaled to the same height.
+  // =====================================================================
+  // House A's art is the anchor. The three connector scenes (23–25.jpg) each show
+  // the edges of the two houses they join; template matching located those edges
+  // (scores .97–.99), which fixes every other house's scale and position — and
+  // the loop length P — so the street joins up without seams.
+  const ASPECT = 1125 / 2000;
+  const ART_PX = { a: [2000, 1560], b: [2000, 1440], c: [2000, 1544] };
+  const CONN_PX = [2000, 1116];
+  //        connector px → house px scale (k) and connector origin in house px (o)
+  const CONN_FIT = [
+    { id: "ab", href: "assets/conn-ab.webp", from: "a", k: 1.25,  o: [1028.0, 99.5], to: "b", kTo: 1.28,  oTo: [-1745.2, 4.0] },
+    { id: "bc", href: "assets/conn-bc.webp", from: "b", k: 1.285, o: [1174.0, 0.2],  to: "c", kTo: 1.285, oTo: [-1726.8, 52.8] },
+    { id: "ca", href: "assets/conn-ca.webp", from: "c", k: 1.28,  o: [1236.0, 56.4], to: "a", kTo: 1.26,  oTo: [-1694.0, 92.0] },
+  ];
+  const sized = (r, px) => ({ ...r, w: px[0] * r.s, h: px[1] * r.s });
+  const ARTS = { a: sized({ x: 263 - 23 / .975, y: -376 / .975, s: 1 / .975 }, ART_PX.a) };
+  const CONNS = [];
+  let nextA = null;
+  CONN_FIT.forEach((f) => {
+    const L = ARTS[f.from], cs = f.k * L.s;
+    const c = sized({ x: L.x + f.o[0] * L.s, y: L.y + f.o[1] * L.s, s: cs }, CONN_PX);
+    CONNS.push({ ...c, href: f.href, id: f.id });
+    const placed = sized({ x: c.x - f.oTo[0] / f.kTo * cs, y: c.y - f.oTo[1] / f.kTo * cs, s: cs / f.kTo }, ART_PX[f.to]);
+    if (f.to === "a") nextA = placed; else ARTS[f.to] = placed;
+  });
+  const P = nextA.x - ARTS.a.x;                // loop period, closed by the C→A scene
+  const ART_TOP = ARTS.a.y, ART_H = ARTS.a.h;
+  const F1 = { y: ART_TOP + ART_H / 2, w: ART_H / ASPECT };   // frame ①: house A's full height
+  const inArt = (r, px, py, pw, ph) => ({ x: r.x + px * r.s, y: r.y + py * r.s, w: pw * r.s, h: ph * r.s });
+  const IMG3_X = 263;                          // where 3.webp's origin sits
+  // close-up (5.webp) sits on 3.webp at scale .227, offset (784, 651)
+  const K5 = .227, O5x = IMG3_X + 784, O5y = 651;
+  const c5 = (x, y, w, h) => ({ x: O5x + x * K5, y: O5y + y * K5, w: w * K5, h: h * K5 });
+  const svgRect = (r) => ({ x: r.x, y: r.y, width: r.w, height: r.h });
+
+  // house-B close-up (11.jpg): doorway spans x 484–930, threshold at y 670
+  // house-B close-ups: 26.webp (door shut) sits on the art at .37 from (682, 897);
+  // 29.webp (door open, doorway transparent) at .268 from (860.3, 897)
+  const b26 = (x, y, w, h) => inArt(ARTS.b, 682 + x * .37, 897 + y * .37, w * .37, h * .37);
+  const b29 = (x, y, w, h) => inArt(ARTS.b, 860.3 + x * .268, 897 + y * .268, w * .268, h * .268);
+  const DOOR_B = b29(558, 323, 444, 749);
+  const c11 = (x, y, w, h) => { const k = DOOR_B.w / 446;
+    return { x: DOOR_B.x + (x - 484) * k, y: DOOR_B.y + DOOR_B.h + (y - 670) * k, w: w * k, h: h * k }; };
+
+  // house-C close-up (18.webp): doorway spans x 500–913, threshold at y 705
+  // the arched opening the character close-up (18.webp) was framed on
+  const ARCH_C = inArt(ARTS.c, 894, 1045, 126, 218);
+  const c18 = (x, y, w, h) => { const k = ARCH_C.w / 413;
+    return { x: ARCH_C.x + (x - 500) * k, y: ARCH_C.y + ARCH_C.h + (y - 705) * k, w: w * k, h: h * k }; };
+  // house-C close-ups: 30.webp (door shut) sits on the art at .346 from (608, 962);
+  // 33.webp (door open, doorway transparent) at .25 from (837.5, 1018).
+  // The leaf is the rectangle under the fixed fanlight, so the doorway is a rectangle.
+  const c30 = (x, y, w, h) => inArt(ARTS.c, 608 + x * .346, 962 + y * .346, w * .346, h * .346);
+  const c33 = (x, y, w, h) => inArt(ARTS.c, 837.5 + x * .25, 1018 + y * .25, w * .25, h * .25);
+  const DOOR_C = c33(285, 336, 406, 643);
+  const SWAY_DEG = 2.5;
+  // House C: characters at 84% of their close-up size, feet placed by share of the
+  // doorway width (pivot = where the feet sit across the sprite) so both faces show.
+  const cSize = (w, h) => { const k = ARCH_C.w / 413 * .84; return { w: w * k, h: h * k }; };
+  const footAt = (d, frac, sz, pivot) => ({ x: d.x + d.w * frac - sz.w * pivot, y: d.y + d.h - 2 - sz.h, w: sz.w, h: sz.h });                        // greeting tilt either side
+
+  const HOUSES = [
+    { id: "a", name: "집_A", href: "assets/house-a.webp", art: ARTS.a, doorShape: "rect",
+      door: c5(728, 185, 534, 710),
+      leaf: { href: "assets/door-leaf.webp", r: c5(191, 185, 537, 710) },
+      patch: { href: "assets/open-patch.webp", r: c5(0, 0, 2000, 988) },
+      // full-body art, placed where the close-up shows them; pivot = feet, as a share of width
+      chars: [
+        { href: "assets/char-yellow-full.webp", r: c5(605.8, 495.6, 406.1, 405.5), pivot: .45 },
+        { href: "assets/char-pink-full.webp", r: c5(998.6, 330.3, 347.5, 570.6), pivot: .58 },
+      ],
+      hit: inArt(ARTS.a, 650, 500, 720, 780),
+      interior: "#9e8068", infoBg: "#fff8d3", infoLight: true,
+      ip: { title: "Cocobi", logo: "assets/logo-a.webp", logoScale: .7,
+        // ip_back_1 keeps its left 40% white for the copy; anchor the art to the right edge
+        back: "assets/ip-a.webp", backX: "100%", scrim: "rgba(255,248,211,1)",
+        // the art starts with a straight edge 41% into the image and the characters at 57%:
+        // cover the edge, clear the wash before the characters
+        artEdge: .4125, charsAt: .575, 
+        tagline: "귀여운 공룡 친구 코코와 러비가 함께하는 신나는 놀이와 모험의 세계!",
+        desc: "일상 속 재미있는 이야기부터 신나는 노래와 게임까지! 호기심 가득한 코코비 친구들과 함께 즐거운 하루를 보내볼까요?",
+        links: [
+          { kicker: "YouTube", title: "채널 보러가기", href: "https://www.youtube.com/@cocobi_ko" },
+          { kicker: "Game", title: "게임 다운로드", href: "https://play.google.com/store/apps/dev?id=4740368439505063702&pli=1" },
+          { kicker: "Store", title: "코코비 스토어", href: "https://smartstore.naver.com/cocobi_store" },
+        ] } },
+    { id: "b", name: "집_B", href: "assets/house-b.webp", art: ARTS.b, doorShape: "rect",
+      door: DOOR_B,
+      closedPatch: { href: "assets/b-closed-patch.webp", r: b26(0, 0, 2000, 1116) },
+      patch: { href: "assets/b-open-patch.webp", r: b29(0, 0, 1536, 1536) },
+      // two leaves: the shut door's face, then the swung-open door in perspective
+      leafClosed: { href: "assets/b-leaf-closed.webp", r: b26(866, 233, 344, 549) },
+      leafOpen: { href: "assets/b-leaf-open.webp", r: b29(280, 300, 275, 840) },
+      // placed as in the close-up: girl left, boy right, baby in front
+      chars: [
+        { href: "assets/b-girl.webp", r: c11(408, 157, 303.2, 495), pivot: .5 },
+        { href: "assets/b-boy.webp", r: c11(690, 132, 288.4, 525), pivot: .45 },
+        { href: "assets/b-baby.webp", r: c11(593, 308, 215.5, 354), pivot: .5 },
+      ],
+      room: roomB,
+      hit: inArt(ARTS.b, 70, 380, 1560, 870),
+      interior: "#e2b07d", infoBg: "#3d876d",
+      ip: { title: "Bebe Bana", logo: "assets/logo-b.webp",
+        back: "assets/ip-b.webp", scrim: "rgba(61,135,109,.9)", 
+        tagline: "귀여운 바나, 애플, 블루와 함께하는 알록달록 즐거운 세상!",
+        desc: "사랑스러운 베베바나 친구들과 함께 노래하고 춤추며 행복한 하루를 보내봐요",
+        links: [
+          { kicker: "YouTube", title: "채널 보러가기", href: "https://www.youtube.com/@bebebana_ko" },
+          { kicker: "Game", title: "게임 다운로드" },
+          { kicker: "Store", title: "스토어" },
+        ] } },
+    { id: "c", name: "집_C", href: "assets/house-c.webp", art: ARTS.c, doorShape: "rect",
+      door: DOOR_C,
+      closedPatch: { href: "assets/c-closed-patch.webp", r: c30(0, 0, 2000, 1116) },
+      patch: { href: "assets/c-open-patch.webp", r: c33(0, 0, 976, 1039) },
+      leafClosed: { href: "assets/c-leaf-closed.webp", r: c30(866, 404, 300, 466) },
+      leafOpen: { href: "assets/c-leaf-open.webp", r: c33(87, 336, 198, 690) },
+      // placed as in the close-up: girl left, boy right
+      chars: [
+        // ~20 screen px apart at the zoomed-in view (≈ 6% of the doorway width each way)
+        { href: "assets/c-girl.webp", r: footAt(DOOR_C, .24, cSize(307.3, 500.5), .5), pivot: .5 },
+        { href: "assets/c-boy.webp", r: footAt(DOOR_C, .80, cSize(303.8, 499.8), .49), pivot: .49 },
+      ],
+      room: roomC,
+      hit: inArt(ARTS.c, 420, 430, 1480, 900),
+      interior: "#f6ad62", infoBg: "#391490",
+      ip: { title: "Doracura", logo: "assets/logo-c.webp",
+        back: "assets/ip-c.webp", scrim: "rgba(57,20,144,.88)", 
+        tagline: "귀여운 뱀파이어 쌍둥이 도라와 큐라가 함께하는 신비롭고 즐거운 세상!",
+        desc: "신나는 노래부터 재미있는 이야기와 마법 같은 모험까지! 도라와 큐라의 특별한 하루를 함께 만나볼까요?",
+        links: [
+          { kicker: "YouTube", title: "채널 보러가기", href: "https://www.youtube.com/@doracura_en" },
+          { kicker: "Game", title: "게임 다운로드" },
+          { kicker: "Store", title: "스토어" },
+        ] } },
+  ];
+  HOUSES.forEach((h) => {
+    h.cx = h.art.x + h.art.w / 2;
+    // leaf art is stored in its OPEN pose: mirrored, just left of the hinge
+    if (!h.leaf) h.leaf = { href: h.leafHref, r: { x: h.door.x - h.door.w, y: h.door.y, w: h.door.w, h: h.door.h } };
+  });
+  const N = HOUSES.length;
+
+  // ---------- helpers ----------
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const range = (v, a, b) => (b <= a ? (v >= b ? 1 : 0) : clamp((v - a) / (b - a), 0, 1));
+  const smooth = (t) => t * t * (3 - 2 * t);
+  const easeInOut = (t) => (t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  // Same feel as scroll travel: a critically damped spring's step response
+  // (speeds up, then eases out), normalised to land exactly on 1 at t = 1.
+  const SPRING_K = 5.8, SPRING_END = 1 - (1 + SPRING_K) * Math.exp(-SPRING_K);
+  const springEase = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : (1 - (1 + SPRING_K * t) * Math.exp(-SPRING_K * t)) / SPRING_END);
+  const easeOutBack = (t) => { const c = 1.6; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const mod = (n, m) => ((n % m) + m) % m;
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const NS = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs, parent, text) => {
+    const n = document.createElementNS(NS, tag);
+    for (const k in attrs) n.setAttribute(k, attrs[k]);
+    if (text != null) n.textContent = text;
+    parent && parent.appendChild(n);
+    return n;
+  };
+
+  // =====================================================================
+  // Scenery kit (flat vector, palette sampled from the house-A art)
+  // =====================================================================
+  const C = {
+    sky0: "#7fd9f5", sky: "#8fe4f7", skyLow: "#b7fcf7", sea: "#16a6f1", seaHi: "#6fd0f8",
+    hedgeFar: "#006a4f", lawn: "#86cd01", lawnDark: "#7abd01", lawnHi: "#96db17",
+    sand: "#fce5bd", sandMark: "#f2d3a0", fence: "#fff9e9", fenceShade: "#ede6d8",
+    gold: "#ecb936", goldDark: "#d49d1c", trunk: "#b8452e", trunkDark: "#8e3020",
+    wood: "#9b5523", leafG: ["#1fa83f", "#36c255"], leafT: ["#0f8a7b", "#17a796"],
+    canopy: "#2fa52b", canopyHi: "#57c935", canopyLo: "#1f8f2a",
+  };
+
+  function cloud(g, x, y, s) {
+    const c = el("g", { transform: `translate(${x} ${y}) scale(${s})` }, g);
+    el("rect", { x: -150, y: 10, width: 300, height: 52, rx: 26, fill: "#fff" }, c);
+    [[-90, 10, 48], [-20, -18, 70], [60, 4, 52]].forEach(([cx, cy, r]) => el("circle", { cx, cy, r, fill: "#fff" }, c));
+    el("path", { d: "M-150 36 a26 26 0 0 0 26 26 h120 a40 40 0 0 1 -40 -40 a30 30 0 0 0 -60 -2 a26 26 0 0 0 -46 16z", fill: "#dcf8fd" }, c);
+  }
+  function palm(g, x, base, h, lean, s, pal) {
+    const tx = x + lean, ty = base - h;
+    const d = `M${x} ${base} Q${x + lean * .15} ${base - h * .55} ${tx} ${ty}`;
+    el("path", { d, stroke: C.trunk, "stroke-width": 15 * s, fill: "none", "stroke-linecap": "round" }, g);
+    el("path", { d, stroke: C.trunkDark, "stroke-width": 15 * s, fill: "none", "stroke-dasharray": `${4 * s} ${16 * s}`, opacity: .55 }, g);
+    const L = 125 * s;
+    [-172, -148, -122, -95, -62, -34, -8, 16, 200].forEach((a, i) => {
+      const fr = el("g", { transform: `translate(${tx} ${ty}) rotate(${a + (rnd() - .5) * 10})` }, g);
+      el("path", { d: `M0 0 Q${L * .45} ${-L * .32} ${L} ${L * .12} Q${L * .5} ${L * .08} 0 0Z`, fill: pal[i % 2] }, fr);
+      el("path", { d: `M0 0 Q${L * .45} ${-L * .18} ${L * .92} ${L * .1}`, stroke: "rgba(255,255,255,.25)", "stroke-width": 3 * s, fill: "none" }, fr);
+    });
+    el("circle", { cx: tx + 4 * s, cy: ty + 10 * s, r: 13 * s, fill: "#f7a21b" }, g);
+    el("circle", { cx: tx + 1 * s, cy: ty + 6 * s, r: 5 * s, fill: "#ffc95a" }, g);
+  }
+  function roundTree(g, x, base, r, flowers) {
+    el("path", { d: `M${x - r * .16} ${base} Q${x - r * .05} ${base - r * .6} ${x - r * .02} ${base - r * 1.1} L${x + r * .1} ${base - r * 1.1} Q${x + r * .1} ${base - r * .6} ${x + r * .2} ${base}Z`, fill: C.wood }, g);
+    const cy = base - r * 1.45;
+    [[0, 0, 1], [-.62, .28, .62], [.62, .26, .64], [-.3, -.48, .66], [.34, -.44, .62], [0, .42, .6]].forEach(([dx, dy, k]) =>
+      el("circle", { cx: x + dx * r, cy: cy + dy * r, r: k * r, fill: C.canopy }, g));
+    [[-.35, -.35, .38], [.25, -.05, .32], [-.55, .25, .28], [.55, -.35, .26]].forEach(([dx, dy, k]) =>
+      el("circle", { cx: x + dx * r, cy: cy + dy * r, r: k * r, fill: C.canopyHi }, g));
+    if (flowers) for (let i = 0; i < 9; i++) {
+      const a = rnd() * Math.PI * 2, d = rnd() * r * .85;
+      const fx = x + Math.cos(a) * d, fy = cy + Math.sin(a) * d * .8;
+      el("circle", { cx: fx, cy: fy, r: r * .07, fill: i % 3 ? "#ffd43b" : "#fff" }, g);
+      el("circle", { cx: fx, cy: fy, r: r * .028, fill: "#f08a24" }, g);
+    }
+  }
+  function bushRow(g, x0, x1, y, col) {
+    for (let x = x0; x < x1; x += 50 + rnd() * 40) el("circle", { cx: x, cy: y - rnd() * 20, r: 34 + rnd() * 30, fill: col }, g);
+  }
+  function backFence(g, x0, x1) {
+    el("rect", { x: x0, y: 842, width: x1 - x0, height: 9, fill: C.fenceShade }, g);
+    el("rect", { x: x0, y: 878, width: x1 - x0, height: 9, fill: C.fenceShade }, g);
+    for (let x = x0; x < x1; x += 42) {
+      el("path", { d: `M${x} 902 V828 Q${x} 812 ${x + 17} 812 Q${x + 34} 812 ${x + 34} 828 V902Z`, fill: C.fence }, g);
+      el("rect", { x: x + 26, y: 822, width: 8, height: 80, fill: C.fenceShade }, g);
+    }
+  }
+  function frontFence(g, x0, x1) {
+    for (let x = x0; x < x1 - 40; x += 60) {
+      el("path", { d: `M${x} 1036 V928 L${x + 27} 904 L${x + 54} 928 V1036Z`, fill: "#fdf8ea" }, g);
+      el("path", { d: `M${x + 40} 1036 V916 L${x + 54} 928 V1036Z`, fill: "#ece4cf" }, g);
+    }
+    el("rect", { x: x0 - 6, y: 1032, width: x1 - x0 - 6, height: 26, fill: C.gold }, g);
+    el("rect", { x: x0 - 6, y: 1050, width: x1 - x0 - 6, height: 8, fill: C.goldDark }, g);
+    [x0 - 12, x1 - 64].forEach((px) => {
+      el("rect", { x: px, y: 896, width: 64, height: 140, rx: 8, fill: "#fdf8ea" }, g);
+      el("rect", { x: px - 6, y: 884, width: 76, height: 26, rx: 8, fill: "#fff" }, g);
+    });
+  }
+  function flowerHedge(g, x, w) {
+    el("rect", { x, y: 915, width: w, height: 142, rx: 20, fill: "#3daa1f" }, g);
+    el("rect", { x, y: 915, width: w, height: 40, rx: 20, fill: "#4fbf2a" }, g);
+    for (let i = 0; i < w / 26; i++) {
+      const fx = x + 16 + rnd() * (w - 32), fy = 935 + rnd() * 105;
+      el("circle", { cx: fx, cy: fy, r: 9, fill: "#fff" }, g);
+      el("circle", { cx: fx, cy: fy, r: 4, fill: "#ffd43b" }, g);
+    }
+  }
+  function planter(g, x) {
+    el("rect", { x: x - 34, y: 880, width: 68, height: 22, rx: 6, fill: "#e9e2d2" }, g);
+    for (let i = -3; i <= 3; i++) el("path", { d: `M${x} 884 L${x + i * 9 - 4} ${846 + Math.abs(i) * 7} L${x + i * 9 + 4} ${846 + Math.abs(i) * 7}Z`, fill: i % 2 ? "#2bb39a" : "#1f9e86" }, g);
+  }
+
+  function doorPath(x, y, w, h, shape) {
+    if (shape === "arch") return `M${x} ${y + h} V${y + w / 2} A${w / 2} ${w / 2} 0 0 1 ${x + w} ${y + w / 2} V${y + h}Z`;
+    const r = Math.min(8, w * .05);
+    return `M${x} ${y + h} V${y + r} Q${x} ${y} ${x + r} ${y} H${x + w - r} Q${x + w} ${y} ${x + w} ${y + r} V${y + h}Z`;
+  }
+
+  // ---------- build defs ----------
+  const defs = document.getElementById("defs");
+  const sky = el("linearGradient", { id: "sky", x1: 0, y1: -1500, x2: 0, y2: 760, gradientUnits: "userSpaceOnUse" }, defs);
+  [[-1500, "#5fd2f8"], [-386, "#6ed9f9"], [-200, "#7dddfa"], [0, "#8ee3f8"], [168, "#9fe9f8"], [240, "#abf4f7"], [470, "#b7fcf7"], [760, "#c3fdf6"]]
+    .forEach(([y, c]) => el("stop", { offset: (y + 1500) / 2260, "stop-color": c }, sky));
+  const fadeH = el("linearGradient", { id: "fadeH", x1: 0, x2: 1, y1: 0, y2: 0 }, defs);
+  [[0, "#000"], [.07, "#fff"], [.93, "#fff"], [1, "#000"]].forEach(([o, c]) => el("stop", { offset: o, "stop-color": c }, fadeH));
+  const fadeV = el("linearGradient", { id: "fadeV", x1: 0, x2: 0, y1: 0, y2: 1 }, defs);
+  [[0, "#000"], [.05, "#fff"], [.97, "#fff"], [1, "#000"]].forEach(([o, c]) => el("stop", { offset: o, "stop-color": c }, fadeV));
+  function artMasks(key, r) {
+    [["mH", "fadeH"], ["mV", "fadeV"]].forEach(([pre, grad]) => {
+      const pad = pre === "mH" ? 400 : 0;     // mH also covers the mirrored strips
+      const m = el("mask", { id: pre + key, maskUnits: "userSpaceOnUse", x: r.x, y: r.y - pad, width: r.w, height: r.h + 2 * pad }, defs);
+      el("rect", { x: r.x, y: r.y - pad, width: r.w, height: r.h + 2 * pad, fill: `url(#${grad})` }, m);
+    });
+  }
+
+  // Layers are tiled one at a time, so an object overflowing its period is never
+  // painted over by the next copy's sky or ground.
+  const LAYER_IDS = ["lSky", "lBack", "lFront"];
+  const L = Object.fromEntries(LAYER_IDS.map((id) => [id, el("g", { id }, defs)]));
+  let period = L.lSky;
+  // fallback sky and ground for very tall or very wide screens
+  el("rect", { x: -2, y: -3000, width: P + 4, height: 3760, fill: "url(#sky)" }, period);
+  el("rect", { x: -2, y: 1100, width: P + 4, height: 3000, fill: C.sand }, period);
+
+  // An image plus mirrored strips above and below it, so a scene shorter than the
+  // frame still fills it with its own sky and ground.
+  let mirrorId = 0;
+  function imageWithMirrors(parent, href, r, ext, attrs = {}) {
+    el("image", { href, ...svgRect(r), preserveAspectRatio: "none", ...attrs }, parent);
+    [[r.y - ext, r.y], [r.y + r.h, r.y + r.h + ext]].forEach(([y0, y1], k) => {
+      const id = "mirror" + mirrorId++;
+      const cp = el("clipPath", { id }, defs);
+      el("rect", { x: r.x, y: y0, width: r.w, height: y1 - y0 }, cp);
+      const axis = k === 0 ? r.y : r.y + r.h;
+      const g = el("g", { "clip-path": `url(#${id})` }, parent);
+      el("image", { href, ...svgRect(r), preserveAspectRatio: "none", transform: `translate(0 ${2 * axis}) scale(1 -1)`, ...attrs }, g);
+    });
+  }
+  period = L.lBack;
+  CONNS.forEach((c) => imageWithMirrors(period, c.href, c, 320));
+
+  // the three house arts, feathered so they melt into the street
+  period = L.lFront;
+  HOUSES.forEach((h) => {
+    artMasks(h.id, h.art);
+    if (h.id === "a") {
+      // A's art already spans the frame; soften its top and bottom into the sky/sand
+      const g = el("g", { mask: `url(#mV${h.id})` }, period);
+      el("image", { href: h.href, ...svgRect(h.art), mask: `url(#mH${h.id})`, preserveAspectRatio: "none" }, g);
+    } else {
+      const g = el("g", { mask: `url(#mH${h.id})` }, period);
+      imageWithMirrors(g, h.href, h.art, 320);
+    }
+  });
+
+  // ---------- rooms seen through the open doors (from the close-ups) ----------
+  function roomB(g) {
+    el("image", { href: "assets/b-room.webp", ...svgRect(DOOR_B), preserveAspectRatio: "xMidYMid slice" }, g);
+  }
+  function roomC(g) {
+    el("image", { href: "assets/c-room.webp", ...svgRect(DOOR_C), preserveAspectRatio: "xMidYMid slice" }, g);
+  }
+
+  // ---------- doors (leaf + interior + characters), one set per house ----------
+  const doorParts = HOUSES.map((h, i) => {
+    const d = h.door;
+    const cp = el("clipPath", { id: "doorway" + i }, defs);
+    el("path", { d: doorPath(d.x, d.y, d.w, d.h + .5, h.doorShape) }, cp);
+    const g = el("g", {}, period);
+    // sharp close-up of the shut door, faded in as the camera zooms (under the doorway)
+    const closedPatch = h.closedPatch ? el("image", { href: h.closedPatch.href, ...svgRect(h.closedPatch.r), opacity: 0, preserveAspectRatio: "none" }, g) : null;
+    const inner = el("g", { "clip-path": `url(#doorway${i})` }, g);
+    el("rect", { x: d.x - 2, y: d.y - 2, width: d.w + 4, height: d.h + 4, fill: h.interior }, inner);
+    if (h.room) h.room(inner);
+    const chars = (h.chars || []).map((c) => {
+      const cg = el("g", {}, inner);
+      el("image", { href: c.href, ...svgRect(c.r) }, cg);
+      return { g: cg, r: c.r, pivot: c.pivot, t0: null };
+    });
+    if (!h.chars) el("text", { x: d.x + d.w / 2, y: d.y + d.h * .55, "text-anchor": "middle", "font-size": d.w * .11, fill: "rgba(255,255,255,.7)" }, inner, "캐릭터 자리");
+    // the close-up patch sharpens everything around the door once it is open
+    const patch = h.patch ? el("image", { href: h.patch.href, ...svgRect(h.patch.r), opacity: 0, preserveAspectRatio: "none" }, g) : null;
+    if (h.leafClosed) {
+      // shut face swings in to edge-on about its left edge, then the open leaf swings out
+      const closedImg = el("image", { href: h.leafClosed.href, ...svgRect(h.leafClosed.r), preserveAspectRatio: "none" }, g);
+      const openImg = el("image", { href: h.leafOpen.href, ...svgRect(h.leafOpen.r), preserveAspectRatio: "none", display: "none" }, g);
+      return { dual: true, closedImg, openImg, chars, patch, closedPatch,
+        hingeClosed: h.leafClosed.r.x, hingeOpen: h.leafOpen.r.x + h.leafOpen.r.w };
+    }
+    const leaf = el("g", {}, g);
+    el("image", { href: h.leaf.href, ...svgRect(h.leaf.r), preserveAspectRatio: "none" }, leaf);
+    const lr = h.leaf.r;
+    const shade = el("path", { d: doorPath(lr.x, lr.y, lr.w, lr.h, h.doorShape), fill: "#000", opacity: 0 }, leaf);
+    return { leaf, shade, chars, patch, closedPatch, hinge: d.x };
+  });
+
+  // ---------- tiles: 3 copies of the period around the camera ----------
+  const tiles = document.getElementById("tiles");
+  const hits = [];
+  LAYER_IDS.forEach((id) => {
+    for (let t = -1; t <= 1; t++) el("use", { href: "#" + id, x: t * P, y: 0 }, tiles);
+  });
+  for (let t = -1; t <= 1; t++) {
+    HOUSES.forEach((h, i) => {
+      const r = h.hit;
+      const hit = el("rect", { class: "hit", x: r.x + t * P, y: r.y, width: r.w, height: r.h, "data-i": i, "data-t": t }, tiles);
+      hits.push(hit);
+    });
+  }
+  const mini = document.getElementById("mini");
+  mini.setAttribute("viewBox", `0 ${ART_TOP} ${P} ${ART_H}`);
+  LAYER_IDS.forEach((id) => el("use", { href: "#" + id }, mini));
+  const miniRects = [-1, 0, 1].map(() => el("rect", { fill: "rgba(226,70,63,.12)", stroke: "#e2463f", "stroke-width": 34 }, mini));
+
+  // =====================================================================
+  // Scroll engine (from the reference): tall empty space → progress →
+  // lerp-smoothed camera. Scroll-back replays in reverse.
+  // =====================================================================
+  const HC = HOUSES.map((h) => h.cx);
+  const LAPS = 12, midLap = Math.floor(LAPS / 2);
+  const space = document.getElementById("space");
+  let segLen = 0, lapLen = 0;
+  function measure() {
+    segLen = Math.max(1200, innerHeight * 1.8);
+    lapLen = segLen * N;
+    space.style.height = (LAPS * lapLen + innerHeight) + "px";
+  }
+  measure();
+  const stationX = (k) => HC[mod(k, N)] + Math.floor(k / N) * P;
+  // linear between houses: the spring below supplies the acceleration and the slow-down
+  const worldX = (u) => { const k = Math.floor(u), p = u - k; return lerp(stationX(k), stationX(k + 1), p); };
+
+  // The page owns its scroll position; a browser-restored offset would start mid-lap.
+  if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+  const hashIdx = Math.max(0, HOUSES.findIndex((h) => location.hash === "#house-" + h.id));
+  window.scrollTo(0, midLap * lapLen + hashIdx * segLen);
+  let target = scrollY, current = scrollY;
+  let velocity = 0, snapOn = true, scrollDir = 1, snapping = false;
+
+  function shiftScroll(delta) { window.scrollTo(0, scrollY + delta); target += delta; current += delta; }
+  addEventListener("scroll", () => {
+    if (mode !== "scroll") return;
+    if (!snapping && scrollY !== target) scrollDir = Math.sign(scrollY - target);
+    target = scrollY;
+    const lap = Math.floor(scrollY / lapLen);
+    if (lap < 1 || lap > LAPS - 2) { shiftScroll((midLap - lap) * lapLen); return; }
+    scheduleIdle();
+  }, { passive: true });
+  ["wheel", "touchstart", "keydown"].forEach((t) => addEventListener(t, () => { snapping = false; }, { passive: true }));
+  let idleTimer = 0;
+  function scheduleIdle() {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      if (mode !== "scroll") return;
+      // Snap as soon as input stops (not when the camera arrives), so the spring
+      // carries straight on to the house in one accelerate–decelerate glide.
+      const u = scrollY / segLen, k = Math.floor(u), p = u - k;
+      const nearest = scrollDir > 0 ? (p > .12 ? k + 1 : k) : (p < .88 ? k : k + 1);
+      if (snapOn && Math.abs(u - nearest) > .002) {
+        snapping = true;
+        window.scrollTo(0, nearest * segLen);
+        return;
+      }
+      snapping = false;
+      const lap = Math.floor(scrollY / lapLen);
+      if (lap !== midLap) shiftScroll((midLap - lap) * lapLen);
+    }, 140);
+  }
+  addEventListener("resize", () => { const u = current / segLen; measure(); window.scrollTo(0, u * segLen); target = current = scrollY; velocity = 0; });
+
+  // =====================================================================
+  // Visit sequence: ① → ② zoom, door opens, characters pop and wave,
+  // push through the doorway (③) into the IP screen. Exit runs it back.
+  // =====================================================================
+  const DEFAULT_T = { travel: 1.3, zoomIn: 1.1, doorOpen: .8, charPop: .55, hold: 2.0, pushIn: .9, infoFade: .5, zoomOut: 1.0, frame2: 3.3 };
+  let T = { ...DEFAULT_T };
+  try { Object.assign(T, JSON.parse(localStorage.getItem("visit-timing") || "{}")); } catch (e) {}
+
+  let mode = "scroll";             // scroll | enter | inside | exit
+  let seqStart = 0, visit = null;  // { i, offset, from }
+  let lastCam = { x: HC[0], y: F1.y, w: F1.w };
+  let tileBase = 0;
+
+  function framesFor(i, offset) {
+    const d = HOUSES[i].door, cx = d.x + d.w / 2 + offset;
+    return {
+      f1: { x: HC[i] + offset, y: F1.y, w: F1.w },
+      f2: { x: cx, y: d.y + d.h * .45, w: d.w * T.frame2 },
+      f3: { x: cx, y: d.y + d.h * .4, w: d.w * 1.02 },
+    };
+  }
+  function enterPlan() {
+    const zEnd = T.zoomIn, dStart = zEnd + .1, dEnd = dStart + T.doorOpen;
+    const pStart = dStart + T.doorOpen * .45, pEnd = pStart + T.charPop;
+    const hEnd = Math.max(pEnd + .12, dEnd) + T.hold, pushEnd = hEnd + T.pushIn;
+    const iStart = hEnd + T.pushIn * .55, iEnd = iStart + T.infoFade;
+    return { zEnd, dStart, dEnd, pStart, pEnd, hEnd, pushEnd, iStart, iEnd, total: Math.max(pushEnd, iEnd) };
+  }
+  function exitPlan() {
+    const oEnd = T.infoFade * .7, pbStart = T.infoFade * .3, pbEnd = pbStart + T.pushIn;
+    const cStart = pbEnd, cEnd = cStart + T.charPop * .7;
+    const dStart = pbEnd + T.charPop * .35, dEnd = dStart + T.doorOpen * .8;
+    const zEnd = dEnd + T.zoomOut;
+    return { oEnd, pbStart, pbEnd, cStart, cEnd, dStart, dEnd, zEnd, total: zEnd };
+  }
+  // Zoom toward a point: log-space width, the target point glides to the centre.
+  function zoomCam(a, b, e) {
+    const w = Math.exp(lerp(Math.log(a.w), Math.log(b.w), e));
+    const ox = (b.x - a.x) / a.w, oy = (b.y - a.y) / a.w;
+    return { x: b.x - ox * (1 - e) * w, y: b.y - oy * (1 - e) * w, w };
+  }
+  function sequenceState(now) {
+    const entering = mode === "enter" || mode === "inside";
+    // "inside" holds the last frame of the entry timeline
+    const t = mode === "inside" ? enterPlan().total : (now - seqStart) / 1000;
+    const F = framesFor(visit.i, visit.offset);
+    let cam, door, pop, info;
+    if (entering) {
+      const p = enterPlan();
+      if (t < p.zEnd) cam = zoomCam(visit.from, F.f2, springEase(range(t, 0, p.zEnd)));
+      else if (t < p.hEnd) cam = F.f2;
+      else cam = zoomCam(F.f2, F.f3, springEase(range(t, p.hEnd, p.pushEnd)));
+      door = easeInOut(range(t, p.dStart, p.dEnd));
+      pop = range(t, p.pStart, p.pEnd);
+      info = smooth(range(t, p.iStart, p.iEnd));
+      return { cam, door, pop, info, done: t >= p.total, t, total: p.total };
+    }
+    const p = exitPlan();
+    info = 1 - smooth(range(t, 0, p.oEnd));
+    if (t < p.pbStart) cam = F.f3;
+    else if (t < p.dEnd) cam = zoomCam(F.f3, F.f2, springEase(range(t, p.pbStart, p.pbEnd)));
+    else cam = zoomCam(F.f2, F.f1, springEase(range(t, p.dEnd, p.zEnd)));
+    pop = 1 - range(t, p.cStart, p.cEnd);
+    door = 1 - easeInOut(range(t, p.dStart, p.dEnd));
+    return { cam, door, pop, info, done: t >= p.total, t, total: p.total };
+  }
+
+  function applyDoor(i, open, pop, now) {
+    const dp = doorParts[i];
+    // open: -1 (closed, mirrored over the doorway) → 1 (swung out to the left)
+    const s = lerp(-1, 1, open);
+    if (dp.dual) {
+      const shut = s < 0, k = Math.max(.02, Math.abs(s)), hinge = shut ? dp.hingeClosed : dp.hingeOpen;
+      const img = shut ? dp.closedImg : dp.openImg;
+      dp.closedImg.setAttribute("display", shut ? "inline" : "none");
+      dp.openImg.setAttribute("display", shut ? "none" : "inline");
+      img.setAttribute("transform", `translate(${hinge} 0) scale(${k} 1) translate(${-hinge} 0)`);
+    } else {
+      const sx = Math.abs(s) < .02 ? .02 * Math.sign(s || 1) : s;
+      dp.leaf.setAttribute("transform", `translate(${dp.hinge} 0) scale(${sx} 1) translate(${-dp.hinge} 0)`);
+      dp.shade.setAttribute("opacity", (1 - Math.abs(s)) * .35);
+    }
+    if (dp.patch) dp.patch.setAttribute("opacity", smooth(range(open, .6, 1)));
+    dp.chars.forEach((c, k) => {
+      // (+1e-6: 1.15 − .15 lands on .9999…, which kept the second character from ever finishing)
+      const n = dp.chars.length;
+      const local = clamp(pop * (1 + .15 * (n - 1)) - k * .15 + 1e-6, 0, 1);
+      const up = local <= 0 ? 0 : easeOutBack(local);
+      // Greeting: once fully up, each character sways side to side from the feet
+      // with a small hop on every swing. The clock starts at zero so it eases in.
+      if (local >= 1 && c.t0 === null) c.t0 = now;
+      if (local <= 0) c.t0 = null;
+      const amp = c.t0 === null ? 0 : local;
+      const w = c.t0 === null ? 0 : (now - c.t0) / 1000 * Math.PI * 2 * 1.2;
+      const sway = Math.sin(w) * amp * (k % 2 ? -1 : 1);
+      const hop = Math.abs(Math.sin(w)) * amp;
+      const dy = (1 - up) * c.r.h * 1.05 - hop * c.r.h * .015;
+      const pivX = c.r.x + c.r.w * c.pivot, pivY = c.r.y + c.r.h;
+      c.g.setAttribute("transform", `translate(0 ${dy}) rotate(${sway * SWAY_DEG} ${pivX} ${pivY})`);
+    });
+  }
+  HOUSES.forEach((_, i) => applyDoor(i, 0, 0, 0));
+
+  const info = document.getElementById("info");
+  const IP_ART_ASPECT = 2560 / 1440, ART_SHIFT = 100;
+  let infoHouse = 0;
+  // Where the wash goes solid and where it clears. For art with a hard left edge
+  // (Cocobi) that depends on the viewport, so it is measured in pixels.
+  function updateWash() {
+    const ip = HOUSES[infoHouse].ip;
+    let solid = "22%", end = "58%";
+    if (ip.artEdge != null) {
+      const vw = innerWidth, imgW = Math.max(vw, innerHeight * IP_ART_ASPECT);
+      const left = (ip.backX === "100%" ? vw - imgW : (vw - imgW) / 2) + ART_SHIFT;
+      const edge = left + imgW * ip.artEdge, chars = left + imgW * ip.charsAt;
+      solid = `${Math.round(edge + 12)}px`;
+      end = `${Math.round(Math.max(edge + 40, chars - 10))}px`;
+    }
+    info.style.setProperty("--wash-solid", solid);
+    info.style.setProperty("--wash-end", end);
+  }
+  addEventListener("resize", updateWash);
+  function fillInfo(i) {
+    const h = HOUSES[i], ip = h.ip;
+    infoHouse = i;
+    info.style.setProperty("--bg", h.infoBg);
+    info.style.setProperty("--art", `url("${ip.back}")`);
+    info.style.setProperty("--px", ip.backX || "50%");
+    info.style.setProperty("--scrim", ip.scrim);
+    updateWash();
+    info.style.setProperty("--logo-scale", ip.logoScale || 1);
+    info.classList.toggle("light", !!h.infoLight);
+    document.getElementById("inTitle").innerHTML = `<img class="logo" src="${ip.logo}" alt="${ip.title}" />`;
+    document.getElementById("inTagline").textContent = ip.tagline;
+    document.getElementById("inDesc").textContent = ip.desc;
+    // link boxes; a box without an href is shown but disabled
+    const links = document.getElementById("inLinks");
+    links.replaceChildren(...ip.links.map((l) => {
+      const box = document.createElement(l.href ? "a" : "span");
+      box.className = "link" + (l.href ? "" : " off");
+      if (l.href) { box.href = l.href; box.target = "_blank"; box.rel = "noopener"; }
+      else box.setAttribute("aria-disabled", "true");
+      const k = document.createElement("span"); k.className = "kicker"; k.textContent = l.kicker;
+      const t = document.createElement("span"); t.className = "title"; t.textContent = l.href ? l.title + " ↗" : l.title;
+      box.append(k, t);
+      if (!l.href) { const n = document.createElement("span"); n.className = "soon"; n.textContent = "준비 중"; box.append(n); }
+      return box;
+    }));
+  }
+
+  function startVisit(i, offset) {
+    if (mode !== "scroll") return;
+    // Park the scroll on that house's station so the zoom-out lands where scrolling resumes.
+    const k = Math.round(offset / P) * N + i;
+    window.scrollTo(0, k * segLen);
+    target = current = scrollY; velocity = 0;
+    clearTimeout(idleTimer);
+    visit = { i, offset: Math.round(offset / P) * P, from: { ...lastCam } };
+    fillInfo(i);
+    document.body.classList.add("locked");
+    mode = "enter"; seqStart = performance.now();
+  }
+  tiles.addEventListener("click", (e) => {
+    const hit = e.target.closest(".hit");
+    if (!hit) return;
+    const i = +hit.dataset.i, t = +hit.dataset.t;
+    startVisit(i, t * P + tileBase);
+  });
+  function exitVisit() {
+    if (mode !== "inside") return;
+    info.classList.remove("live"); info.setAttribute("aria-hidden", "true");
+    mode = "exit"; seqStart = performance.now();
+  }
+  document.getElementById("exitBtn").addEventListener("click", exitVisit);
+  addEventListener("keydown", (e) => { if (e.key === "Escape") exitVisit(); });
+
+  // =====================================================================
+  // Render loop
+  // =====================================================================
+  const world = document.getElementById("world");
+  const hudTop = document.getElementById("hudTop");
+  const kv = document.getElementById("kv");
+  let lastHash = "", lastLabel = "", last = performance.now();
+
+  function frame(now) {
+    const dt = Math.min(.05, (now - last) / 1000); last = now;
+    let cam;
+    if (mode === "scroll") {
+      // Critically damped spring: starts from rest, speeds up, then decelerates into
+      // the target with no overshoot. T.travel ≈ time to settle one house.
+      const w = 5.8 / T.travel, steps = Math.max(1, Math.ceil(dt * 240)), h = dt / steps;
+      for (let i = 0; i < steps; i++) {
+        velocity += (w * w * (target - current) - 2 * w * velocity) * h;
+        current += velocity * h;
+      }
+      if (Math.abs(target - current) < .05 && Math.abs(velocity) < 1) { current = target; velocity = 0; }
+      cam = { x: worldX(current / segLen), y: F1.y, w: F1.w };
+    } else {
+      const s = sequenceState(now);
+      cam = s.cam;
+      applyDoor(visit.i, s.door, s.pop, now);
+      info.style.opacity = s.info;
+      if (s.done) {
+        if (mode === "enter") {
+          mode = "inside";
+          info.classList.add("live"); info.setAttribute("aria-hidden", "false");
+          document.getElementById("exitBtn").focus({ preventScroll: true });
+        } else if (mode === "exit") {
+          mode = "scroll";
+          document.body.classList.remove("locked");
+          target = current = scrollY; velocity = 0;
+        }
+      }
+    }
+    lastCam = cam;
+    doorParts.forEach((dp, i) => {
+      if (!dp.closedPatch) return;
+      const on = mode !== "scroll" && visit && visit.i === i;
+      dp.closedPatch.setAttribute("opacity", on ? smooth(range(F1.w / cam.w, 1.6, 2.8)) : 0);
+    });
+
+    const vw = innerWidth, vh = innerHeight;
+    const scale = Math.min(vw / cam.w, vh / (cam.w * ASPECT));
+    tileBase = Math.floor(cam.x / P) * P;
+    tiles.setAttribute("transform", `translate(${tileBase} 0)`);
+    world.setAttribute("transform", `translate(${vw / 2} ${vh / 2}) scale(${scale}) translate(${-cam.x} ${-cam.y})`);
+
+    const u = current / segLen, p = u - Math.floor(u);
+    const travelling = mode === "scroll" && p > .18 && p < .82;
+    const near = mod(Math.round(u), N);
+    const label = travelling ? "이동 중..." : HOUSES[near].name;
+    if (label !== lastLabel) { hudTop.classList.toggle("away", travelling); lastLabel = label; }
+    const hash = "#house-" + HOUSES[near].id;
+    if (mode === "scroll" && hash !== lastHash && Math.abs(target - current) < 1) { history.replaceState(null, "", hash); lastHash = hash; }
+
+    const visW = vw / scale, visH = vh / scale, mx = mod(cam.x, P);
+    miniRects.forEach((r, j) => {
+      r.setAttribute("x", mx - visW / 2 + (j - 1) * P); r.setAttribute("y", cam.y - visH / 2);
+      r.setAttribute("width", visW); r.setAttribute("height", visH);
+    });
+    kv.innerHTML = `<span>모드</span><span>${mode}</span><span>카메라 폭</span><span>${cam.w.toFixed(0)} (×${(F1.w / cam.w).toFixed(1)})</span>` +
+      `<span>target−current</span><span>${(target - current).toFixed(0)}px</span>`;
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  // =====================================================================
+  // Preview-only controls
+  // =====================================================================
+  const SLIDERS = [
+    ["스크롤 이동", null],
+    ["travel", "집 → 집 이동 시간", .4, 3, .05],
+    ["진입", null],
+    ["zoomIn", "① → ② 줌인", .2, 3, .05],
+    ["frame2", "② 프레임 크기 (문 폭 ×)", 1.8, 6, .1],
+    ["doorOpen", "문 열림", .2, 2, .05],
+    ["charPop", "캐릭터 등장", .1, 1.5, .05],
+    ["hold", "캐릭터 보여주기", 0, 5, .1],
+    ["pushIn", "② → ③ 문 안으로 줌인", .2, 3, .05],
+    ["infoFade", "정보 화면 페이드", .1, 2, .05],
+    ["나가기", null],
+    ["zoomOut", "② → ① 줌아웃", .2, 3, .05],
+  ];
+  const box = document.getElementById("sliders"), totalEl = document.getElementById("total");
+  const inputs = {};
+  function showTotal() {
+    totalEl.textContent = `진입 총 ${enterPlan().total.toFixed(2)}s · 나가기 총 ${exitPlan().total.toFixed(2)}s`;
+  }
+  SLIDERS.forEach(([key, label, min, max, step]) => {
+    if (label === null) { const g = document.createElement("div"); g.className = "group"; g.textContent = key; box.appendChild(g); return; }
+    const row = document.createElement("label"); row.className = "slider";
+    row.innerHTML = `<span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}" /><span></span>`;
+    const inp = row.querySelector("input"), out = row.lastElementChild;
+    inp.value = T[key]; out.textContent = (+T[key]).toFixed(2);
+    inp.addEventListener("input", () => {
+      T[key] = +inp.value; out.textContent = T[key].toFixed(2); showTotal();
+      try { localStorage.setItem("visit-timing", JSON.stringify(T)); } catch (e) {}
+    });
+    inputs[key] = { inp, out };
+    box.appendChild(row);
+  });
+  showTotal();
+  document.getElementById("replay").addEventListener("click", () => {
+    if (mode === "inside") { exitVisit(); return; }
+    if (mode !== "scroll") return;
+    const u = current / segLen, k = Math.round(u / N) * N; // nearest house-A station
+    window.scrollTo(0, k * segLen); target = current = scrollY; velocity = 0;
+    startVisit(0, Math.floor(k / N) * P);
+  });
+  document.getElementById("reset").addEventListener("click", () => {
+    T = { ...DEFAULT_T };
+    Object.entries(inputs).forEach(([k, { inp, out }]) => { inp.value = T[k]; out.textContent = T[k].toFixed(2); });
+    showTotal();
+    try { localStorage.removeItem("visit-timing"); } catch (e) {}
+  });
+  document.getElementById("copy").addEventListener("click", async (e) => {
+    const txt = JSON.stringify(T);
+    try { await navigator.clipboard.writeText(txt); e.target.textContent = "복사됨"; }
+    catch (err) { prompt("타이밍 값", txt); }
+    setTimeout(() => (e.target.textContent = "값 복사"), 1200);
+  });
+  document.getElementById("optSnap").addEventListener("change", (e) => { snapOn = e.target.checked; });
+  const tb = document.getElementById("toggleClean");
+  tb.addEventListener("click", () => {
+    document.body.classList.toggle("clean");
+    tb.textContent = document.body.classList.contains("clean") ? "패널 보기" : "패널 숨기기";
+  });
+})();
+</script>
+</body>
+</html>

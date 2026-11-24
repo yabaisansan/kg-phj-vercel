@@ -1,0 +1,63 @@
+[
+  {
+    "house": "a",
+    "name": "Cocobi",
+    "logo": "/img/logo-a.webp",
+    "logoScale": 0.7,
+    "tagline": "귀여운 공룡 친구 코코와 러비가 함께하는 신나는 놀이와 모험의 세계!",
+    "description": "일상 속 재미있는 이야기부터 신나는 노래와 게임까지! 호기심 가득한 코코비 친구들과 함께 즐거운 하루를 보내볼까요?",
+    "links": [
+      { "kicker": "YouTube", "title": "채널 보러가기", "href": "https://www.youtube.com/@cocobi_ko" },
+      { "kicker": "Game", "title": "게임 다운로드", "href": "https://play.google.com/store/apps/dev?id=4740368439505063702&pli=1" },
+      { "kicker": "Store", "title": "코코비 스토어", "href": "https://smartstore.naver.com/cocobi_store" }
+    ],
+    "theme": { "background": "#fff8d3", "wash": "rgba(255,248,211,1)", "light": true },
+    "backdrop": {
+      "sources": [
+        { "width": 1600, "src": "/img/ip-a-1600.webp" },
+        { "width": 2560, "src": "/img/ip-a-2560.webp" }
+      ],
+      "anchorX": "100%",
+      "artEdge": 0.4125,
+      "charsAt": 0.575
+    }
+  },
+  {
+    "house": "b",
+    "name": "Bebe Bana",
+    "logo": "/img/logo-b.webp",
+    "tagline": "귀여운 바나, 애플, 블루와 함께하는 알록달록 즐거운 세상!",
+    "description": "사랑스러운 베베바나 친구들과 함께 노래하고 춤추며 행복한 하루를 보내봐요",
+    "links": [
+      { "kicker": "YouTube", "title": "채널 보러가기", "href": "https://www.youtube.com/@bebebana_ko" },
+      { "kicker": "Game", "title": "게임 다운로드" },
+      { "kicker": "Store", "title": "스토어" }
+    ],
+    "theme": { "background": "#3d876d", "wash": "rgba(61,135,109,.9)" },
+    "backdrop": {
+      "sources": [
+        { "width": 1600, "src": "/img/ip-b-1600.webp" },
+        { "width": 2560, "src": "/img/ip-b-2560.webp" }
+      ]
+    }
+  },
+  {
+    "house": "c",
+    "name": "Doracura",
+    "logo": "/img/logo-c.webp",
+    "tagline": "귀여운 뱀파이어 쌍둥이 도라와 큐라가 함께하는 신비롭고 즐거운 세상!",
+    "description": "신나는 노래부터 재미있는 이야기와 마법 같은 모험까지! 도라와 큐라의 특별한 하루를 함께 만나볼까요?",
+    "links": [
+      { "kicker": "YouTube", "title": "채널 보러가기", "href": "https://www.youtube.com/@doracura_en" },
+      { "kicker": "Game", "title": "게임 다운로드" },
+      { "kicker": "Store", "title": "스토어" }
+    ],
+    "theme": { "background": "#391490", "wash": "rgba(57,20,144,.88)" },
+    "backdrop": {
+      "sources": [
+        { "width": 1600, "src": "/img/ip-c-1600.webp" },
+        { "width": 2560, "src": "/img/ip-c-2560.webp" }
+      ]
+    }
+  }
+]

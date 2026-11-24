@@ -1,0 +1,15 @@
+node_modules/
+web/dist/
+server/.venv/
+__pycache__/
+.pytest_cache/
+.DS_Store
+*.psd
+.claude/settings.local.json
+
+# raw design originals at the root (the site uses preview/assets → web/public/img)
+/*.png
+/*.jpg
+/house_3
+/ip_back_2
+/ip_back_3

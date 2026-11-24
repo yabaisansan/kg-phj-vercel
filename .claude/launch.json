@@ -1,0 +1,23 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "preview",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "5173", "--directory", "preview"],
+      "port": 5173
+    },
+    {
+      "name": "app",
+      "runtimeExecutable": "server/.venv/bin/uvicorn",
+      "runtimeArgs": ["app.main:app", "--app-dir", "server", "--port", "8000"],
+      "port": 8000
+    },
+    {
+      "name": "web-dev",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "web", "run", "dev"],
+      "port": 5174
+    }
+  ]
+}
